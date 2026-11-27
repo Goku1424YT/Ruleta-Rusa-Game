@@ -124,6 +124,15 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .seat2.turn .nm{color:var(--brass)}
 .gunwrap{position:absolute;left:50%;top:50%;width:52%;aspect-ratio:1/1;transform:translate(-50%,-50%);pointer-events:none}
 #gun{width:100%;height:100%;display:block;overflow:visible;transform-origin:50% 50%;transition:transform .7s cubic-bezier(.3,.85,.25,1)}
+#gun{position:relative}
+#gunImg{position:absolute;left:6.1%;top:25.3%;width:88%;height:auto;display:block;user-select:none;-webkit-user-drag:none}
+#gunSvg{width:100%;height:100%;display:none;overflow:visible}
+#gun.noimg #gunSvg{display:block}
+#gun.noimg #gunImg{display:none}
+.gunwrap.playing{mix-blend-mode:screen}
+.gunwrap.playing #gunImg{opacity:0}
+#gun video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;pointer-events:none}
+#gun video.on{opacity:1}
 #flash{opacity:0;transform-box:fill-box;transform-origin:left center}
 #flash.fire{animation:flash .35s ease-out}
 @keyframes flash{0%{opacity:1;transform:scale(.4)}55%{opacity:1;transform:scale(1.2)}100%{opacity:0;transform:scale(1.5)}}
@@ -357,7 +366,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
     <div class="arena" id="arena">
       <div class="seats" id="seats"></div>
       <div class="gunwrap">
-        <svg id="gun" viewBox="0 0 200 200" aria-hidden="true">
+        <div id="gun"><img id="gunImg" src="assets/revolver.png" alt="" draggable="false"><svg id="gunSvg" viewBox="0 0 200 200" aria-hidden="true">
           <g id="flash">
             <polygon points="194,100 204,90 206,76 213,92 230,96 215,102 228,116 211,110 204,124 202,108" fill="#ffb02e"/>
             <circle cx="200" cy="100" r="9" fill="#fff3b0"/>
@@ -372,6 +381,9 @@ button:disabled{opacity:.4;cursor:not-allowed}
             <circle cx="52" cy="100" r="5" fill="#d4a640"/>
           </g>
         </svg>
+        <video id="vidShot" src="assets/video/revolver-disparo.mp4#t=0.01" preload="auto" playsinline muted></video>
+        <video id="vidReload" src="assets/video/revolver-recarga.mp4#t=0.01" preload="auto" playsinline muted></video>
+      </div>
       </div>
       <div id="banner" aria-live="assertive"><span></span></div>
     </div>
@@ -1194,18 +1206,39 @@ function showOver(v){
   ov.hidden = false;
 }
 
+/* [VIDEO] animaciones del revólver (assets/video/*.mp4). Si no cargan, queda el SVG de respaldo */
+const gunEl = $('#gun'), vShot = $('#vidShot'), vReload = $('#vidReload');
+const gunWrap = gunEl.parentElement;
+$('#gunImg').addEventListener('error', () => gunEl.classList.add('noimg'));
+function gunIdle(){ [vShot, vReload].forEach(v => { v.pause(); v.classList.remove('on'); }); gunWrap.classList.remove('playing'); }
+vShot.addEventListener('loadeddata', () => { gunEl.classList.add('hasvid'); });
+[vShot, vReload].forEach(v => v.addEventListener('ended', gunIdle));
+function vidReady(v){ return gunEl.classList.contains('hasvid') && v.readyState >= 2; }
+function playGunVid(v){
+  if (!vidReady(v)) return false;
+  vShot.pause(); vReload.pause(); vShot.classList.remove('on'); vReload.classList.remove('on');
+  v.currentTime = 0; v.muted = muted; v.classList.add('on'); gunWrap.classList.add('playing');
+  const p = v.play(); if (p && p.catch) p.catch(() => {});
+  return true;
+}
+
 function playShot(v){
   const L = v.last, n = v.players.length; lastSeq = L.seq; busy = true;
   const si = v.players.findIndex(p => p.id === L.by);
   holdId = L.hit ? L.by : null; drawCircle(v, si);
   aimAt(seatAngle(si, n), { instant:!gunReady, turns:L.spun ? 2 : 0, dur:L.spun ? 1.2 : 0.6 });
-  gunReady = true; if (L.spun) snd('spin');
+  gunReady = true;
+  const base = L.spun ? 1300 : 550;
+  let vidShot = false, vidSpin = false;
+  if (L.spun){ vidSpin = vidReady(vReload); if (vidSpin) playGunVid(vReload); else snd('spin'); }
+  const T = (L.hit && vidReady(vShot)) ? base + 250 : base;   /* el fogonazo del video llega ~250ms después de iniciar */
+  if (L.hit && vidReady(vShot)) later(() => { vidShot = playGunVid(vShot); }, base);
   later(() => {
-    snd(L.hit ? 'bang' : 'click');
+    if (!(L.hit && vidShot)) snd(L.hit ? 'bang' : 'click');
     const f = $('#flash'); f.classList.remove('fire'); void f.getBoundingClientRect(); if (L.hit) f.classList.add('fire');
     if (L.hit){ holdId = null; freshId = L.by; drawCircle(v, si); freshId = null; }
-  }, L.spun ? 1300 : 550);
-  later(() => { busy = false; holdId = null; render(); }, (L.spun ? 1300 : 550) + 1700);
+  }, T);
+  later(() => { busy = false; holdId = null; render(); }, T + 1700);
 }
 
 /* ══════════════════════════════════════════════════════════════════
